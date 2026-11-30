@@ -1,0 +1,81 @@
+[
+  {
+    "id": "M-1",
+    "name": "Veg Sandwich",
+    "price": 60.0,
+    "currency": "INR",
+    "allergens": [
+      "gluten",
+      "dairy"
+    ],
+    "stock": 11
+  },
+  {
+    "id": "M-2",
+    "name": "Coffee",
+    "price": 30.0,
+    "currency": "INR",
+    "allergens": [],
+    "stock": 24
+  },
+  {
+    "id": "M-3",
+    "name": "Breakfast Platter",
+    "price": 90.0,
+    "currency": "INR",
+    "allergens": [
+      "gluten",
+      "eggs"
+    ],
+    "stock": 8
+  },
+  {
+    "id": "M-4",
+    "name": "Peanut Butter Toast",
+    "price": 35.0,
+    "currency": "INR",
+    "allergens": [
+      "peanuts",
+      "gluten"
+    ],
+    "stock": 10
+  },
+  {
+    "id": "M-5",
+    "name": "Avocado Bowl",
+    "price": 80.0,
+    "currency": "INR",
+    "allergens": [
+      "sesame"
+    ],
+    "stock": 0
+  },
+  {
+    "id": "M-6",
+    "name": "Masala Chai",
+    "price": 20,
+    "currency": "INR",
+    "allergens": [
+      "dairy"
+    ],
+    "stock": 15
+  },
+  {
+    "id": "M-7",
+    "name": "Pizza",
+    "price": 150.0,
+    "currency": "INR",
+    "allergens": [
+      "gluten"
+    ],
+    "stock": 10
+  },
+  {
+    "id": "M-8",
+    "name": "Coca-Cola",
+    "price": 40.0,
+    "currency": "INR",
+    "allergens": [],
+    "stock": 54
+  }
+]

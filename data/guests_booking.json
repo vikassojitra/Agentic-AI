@@ -1,0 +1,42 @@
+[
+  {
+    "id": "G-101",
+    "name": "Maya Lin",
+    "room": "305",
+    "check_in_date": "2026-11-26T14:00:00+05:30",
+    "checkout_date": "2026-11-29T11:00:00+05:30",
+    "status": "checked-in",
+    "stay_transition_history": [],
+    "order_history": []
+  },
+  {
+    "id": "G-102",
+    "name": "Liam Vance",
+    "room": "204",
+    "check_in_date": "2026-11-25T14:00:00+05:30",
+    "checkout_date": "2026-11-28T11:00:00+05:30",
+    "status": "checked-out",
+    "stay_transition_history": [],
+    "order_history": []
+  },
+  {
+    "id": "G-103",
+    "name": "Priya Nair",
+    "room": "108",
+    "check_in_date": "2026-11-20T14:00:00+05:30",
+    "checkout_date": "2026-11-24T11:00:00+05:30",
+    "status": "checked-out",
+    "stay_transition_history": [],
+    "order_history": []
+  },
+  {
+    "id": "G-104",
+    "name": "Noah Brooks",
+    "room": "412",
+    "check_in_date": "2026-12-02T14:00:00+05:30",
+    "checkout_date": "2026-12-05T11:00:00+05:30",
+    "status": "booked",
+    "stay_transition_history": [],
+    "order_history": []
+  }
+]
