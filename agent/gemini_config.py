@@ -32,10 +32,6 @@ def _require_positive_int(name: str) -> int:
         raise RuntimeError(
             f"Invalid {name}='{raw}' in {ENV_PATH}; expected a positive integer."
         ) from exc
-    if value < 1:
-        raise RuntimeError(
-            f"Invalid {name}={value} in {ENV_PATH}; expected >= 1."
-        )
     return value
 
 
