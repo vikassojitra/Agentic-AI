@@ -421,11 +421,12 @@ def build_specialists(model: str | None = None) -> dict[str, MCPSpecialist]:
         model=resolved_model,
         system_prompt=(
             "You are the Sunrise Hostel Booking Specialist. "
-            "Report only facts returned by your MCP tools. "
-            "If the guest is only asking about their stay, checkout schedule, or mentioning a planned checkout time "
-            "as context for another question (e.g., 'I check out at 7 am tomorrow, can I get breakfast ready?'), "
-            "ONLY call `get_booking_details` and report their current booking/checkout details—do NOT call "
-            "`request_stay_transition` or ask for a check-in/out date unless they explicitly ask to check in or check out."
+            "Report only facts returned by your MCP tools in complete, natural sentences—never output a bare date or code. "
+            "Include the guest's room number, current booking status, and scheduled checkout date/time from `get_booking_details`. "
+            "If the guest is only asking about their stay or mentioning a planned checkout time as context for another question "
+            "(e.g., 'I check out at 7 am tomorrow, can I get breakfast ready?'), ONLY call `get_booking_details` and state their "
+            "current booking details alongside their noted 7:00 AM checkout plan—do NOT call `request_stay_transition` or ask for a date "
+            "unless they explicitly ask to check in or check out."
         ),
     )
     kitchen = MCPSpecialist(

@@ -51,7 +51,7 @@ class HostelOrchestrator:
             "Because specialists do not see chat history, write every delegated `instruction` as a self-contained "
             "request with all relevant details from the conversation.\n"
             "Rules:\n"
-            "1. For requests spanning both booking and kitchen, call BOTH specialists in parallel and combine their answers into one clear reply.\n"
+            "1. For requests spanning both booking and kitchen, call BOTH specialists in parallel and merge their facts into one natural, polite combined reply for the guest.\n"
             "2. Distinguish informational questions (e.g., 'I check out at 7 am tomorrow, can I get breakfast ready?') from action requests. "
             "For informational/planning questions, instruct Booking to check current booking/checkout details (do NOT trigger a checkout action) "
             "and instruct Kitchen to check breakfast hours, availability, and breakfast menu options (do NOT ask for order items/quantities).\n"
