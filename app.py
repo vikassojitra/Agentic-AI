@@ -28,6 +28,12 @@ async def main() -> None:
             level=logging.INFO,
             format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         )
+
+        for logger_name in ("httpx", "httpx2", "httpcore", "google_genai", "google.genai", "urllib3"):
+            lg = logging.getLogger(logger_name)
+            lg.setLevel(logging.WARNING)
+            lg.propagate = False
+        
     else:
         logging.disable(logging.CRITICAL)
 

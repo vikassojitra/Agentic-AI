@@ -107,12 +107,7 @@ async def generate_with_retry(
         for attempt in range(max_retries + 1):
             started_at = time.perf_counter()
             try:
-                logger.info(
-                    "Gemini request started (model=%s, attempt=%d/%d)",
-                    m,
-                    attempt + 1,
-                    max_retries + 1,
-                )
+                
                 response = await asyncio.wait_for(
                     client.aio.models.generate_content(
                         model=m,
@@ -121,11 +116,7 @@ async def generate_with_retry(
                     ),
                     timeout=GEMINI_TIMEOUT_SECONDS,
                 )
-                logger.info(
-                    "Gemini request completed (model=%s, elapsed=%.1fs)",
-                    m,
-                    time.perf_counter() - started_at,
-                )
+
                 return response
             except TimeoutError as exc:
                 logger.warning(
