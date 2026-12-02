@@ -52,12 +52,12 @@ async def main() -> None:
         print("[System] Preparing MCP connections...", flush=True)
     await orchestrator.warmup()
 
-    print("=== Sunrise Hostel Concierge — Interactive Demo (Gemini) ===")
+    print("\n\n=== Sunrise Hostel Concierge — Interactive Demo (Gemini) ===")
     print(
         f"Model: {model_name} | Timezone={tz.key} | Guest={ctx.guest_id}, Room={ctx.room}"
     )
     print(
-        "Commands: '/limit <model_calls> <tool_calls>' to test loop caps, '/quit' to exit.\n"
+        "Commands: '/quit' to exit.\n"
     )
 
     try:
