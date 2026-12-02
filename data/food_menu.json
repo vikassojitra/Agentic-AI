@@ -8,7 +8,7 @@
       "gluten",
       "dairy"
     ],
-    "stock": 11
+    "stock": 10
   },
   {
     "id": "M-2",
@@ -16,7 +16,7 @@
     "price": 30.0,
     "currency": "INR",
     "allergens": [],
-    "stock": 24
+    "stock": 23
   },
   {
     "id": "M-3",

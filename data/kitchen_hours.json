@@ -1,8 +1,7 @@
 {
-  "timezone": "Asia/Kolkata",
   "meals": {
     "breakfast": { "open": "06:30", "close": "10:30" },
-    "lunch": { "open": "12:00", "close": "18:30" },
+    "lunch": { "open": "12:00", "close": "15:00" },
     "dinner": { "open": "18:30", "close": "22:30" }
   }
 }

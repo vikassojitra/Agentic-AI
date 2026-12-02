@@ -1,8 +1,9 @@
-# Tool allow-lists in code. Each specialist receives only its own tools. Include a test showing the Kitchen specialist cannot get a Booking tool and the reverse.
+# Tool allow-lists in code. Each specialist receives only its own tools.
+
 import asyncio
+from contextlib import AsyncExitStack
 import json
 import logging
-from contextlib import AsyncExitStack
 from pathlib import Path
 import re
 import sys
@@ -17,6 +18,7 @@ from mcp.client.stdio import stdio_client
 from agent.approvals import APPROVAL_REQUIRED_TOOLS, PendingApproval
 from agent.context import GuestContext
 from agent.gemini_config import generate_with_retry, get_gemini_client, get_gemini_model
+from agent.limits import TurnBudget
 
 SERVER_SCRIPT = str(Path(__file__).resolve().parent.parent / "mcp_server" / "server.py")
 logger = logging.getLogger(__name__)
@@ -156,7 +158,9 @@ class MCPSpecialist:
         )
         return self._gemini_tools
 
-    def _format_approval_summary(self, tool_name: str, args: dict[str, Any], ctx: GuestContext) -> str:
+    def _format_approval_summary(
+        self, tool_name: str, args: dict[str, Any], ctx: GuestContext
+    ) -> str:
         if tool_name == "request_stay_transition":
             act = {"check_in": "check-in", "check_out": "check-out"}[args["action"]]
             when = args["scheduled_time"]
@@ -288,6 +292,7 @@ class MCPSpecialist:
         instruction: str,
         ctx: GuestContext,
         guest_question: str | None = None,
+        budget: TurnBudget | None = None,
     ) -> str:
         gemini_tools = await self._list_allowed_gemini_tools()
         contents: list[types.Content] = [
@@ -307,6 +312,8 @@ class MCPSpecialist:
         ]
 
         while True:
+            if budget is not None:
+                budget.record_model_call(f"specialist:{self.name}")
             resp = await generate_with_retry(
                 client=self.client,
                 model=self.model,
@@ -333,6 +340,8 @@ class MCPSpecialist:
                 fn_name = fc.name
                 if fn_name not in self.allowed_tools:
                     raise PermissionError(f"{self.name} attempted unauthorized tool '{fn_name}'.")
+                if budget is not None:
+                    budget.record_tool_call(fn_name)
 
                 args = dict(fc.args or {})
                 ctx.assert_room_matches(args.get("room"))
@@ -340,22 +349,26 @@ class MCPSpecialist:
                 if fn_name in APPROVAL_REQUIRED_TOOLS:
                     request_text = guest_question or instruction
                     if fn_name == "request_stay_transition":
-                        scheduled_time = str(args.get("scheduled_time", ""))
+                        action = str(args.get("action", "")).strip()
+                        scheduled_time = str(args.get("scheduled_time", "")).strip()
                         has_date = re.search(
                             r"\b(today|tomorrow|tonight)\b|\b\d{4}-\d{2}-\d{2}\b",
                             scheduled_time,
                             flags=re.IGNORECASE,
                         )
+                        if not has_date:
+                            return (
+                                "What date should I use for your check-in or checkout "
+                                "(for example, today, tomorrow, or YYYY-MM-DD)?"
+                            )
                         has_time = re.search(
                             r"\b\d{1,2}:\d{2}\b|\b\d{1,2}\s*(?:a\.?m\.?|p\.?m\.?)\b",
                             scheduled_time,
                             flags=re.IGNORECASE,
                         )
-                        if not has_date or not has_time:
-                            return (
-                                "What date and time should I use for your check-in or checkout? "
-                                "Please include AM/PM or a 24-hour time."
-                            )
+                        if not has_time:
+                            default_label = "12:00 PM" if action == "check_in" else "10:00 AM"
+                            args["scheduled_time"] = f"{scheduled_time} at {default_label}"
                     args["request_text"] = request_text
                     args.pop("approval_decision", None)
                     if fn_name == "place_room_order":
@@ -408,9 +421,11 @@ def build_specialists(model: str | None = None) -> dict[str, MCPSpecialist]:
         model=resolved_model,
         system_prompt=(
             "You are the Sunrise Hostel Booking Specialist. "
-            "Report only facts returned by your MCP tools. Booking lookup includes saved stay-transition "
-            "approval history; use it for follow-up questions about prior requests and decisions. Never "
-            "claim success unless confirmed by the tool. Ask for explicit date and time if missing."
+            "Report only facts returned by your MCP tools. "
+            "If the guest is only asking about their stay, checkout schedule, or mentioning a planned checkout time "
+            "as context for another question (e.g., 'I check out at 7 am tomorrow, can I get breakfast ready?'), "
+            "ONLY call `get_booking_details` and report their current booking/checkout details—do NOT call "
+            "`request_stay_transition` or ask for a check-in/out date unless they explicitly ask to check in or check out."
         ),
     )
     kitchen = MCPSpecialist(
@@ -418,12 +433,11 @@ def build_specialists(model: str | None = None) -> dict[str, MCPSpecialist]:
         model=resolved_model,
         system_prompt=(
             "You are the Sunrise Hostel Kitchen Specialist. "
-            "Report only facts returned by your MCP tools. Use get_room_order_history for questions about "
-            "past orders and decisions. Never claim an order succeeded unless confirmed. Use the currency "
-            "specified for each menu item. For a new order, obtain an explicit quantity for each item and "
-            "call place_room_order; never assume quantity one. The code will ask the guest to confirm the "
-            "complete itemized quote before execution. Use get_kitchen_status_and_menu for menu, stock, and "
-            "kitchen-hours questions."
+            "Report only facts returned by your MCP tools. "
+            "If the guest asks whether breakfast or a meal can be ready at a given time (e.g., 7:00 AM tomorrow), "
+            "call `get_kitchen_status_and_menu`, compare the requested time against the meal hours (breakfast is 06:30–10:30), "
+            "and directly answer whether breakfast can be prepared along with available breakfast items—do NOT ask "
+            "for items or quantities unless the guest explicitly asks to place an order."
         ),
     )
     return {"booking": booking, "kitchen": kitchen}

@@ -1,13 +1,26 @@
 # Limits for every agent. Cap model calls per request for each agent, and cap how many times each tool (including each specialist) can run per request. Both stop with a clear message.
 
+from agent.gemini_config import get_max_model_calls, get_max_tool_calls_per_tool
+
+
 class LimitExceededError(Exception):
     """Raised when an agent exceeds model call or tool call limits for a single turn."""
 
 
 class TurnBudget:
-    def __init__(self, max_model_calls: int = 5, max_tool_calls_per_tool: int = 2) -> None:
-        self.max_model_calls = max_model_calls
-        self.max_tool_calls_per_tool = max_tool_calls_per_tool
+    def __init__(
+        self,
+        max_model_calls: int | None = None,
+        max_tool_calls_per_tool: int | None = None,
+    ) -> None:
+        self.max_model_calls = (
+            get_max_model_calls() if max_model_calls is None else max_model_calls
+        )
+        self.max_tool_calls_per_tool = (
+            get_max_tool_calls_per_tool()
+            if max_tool_calls_per_tool is None
+            else max_tool_calls_per_tool
+        )
         self.model_calls: dict[str, int] = {}
         self.tool_calls: dict[str, int] = {}
 

@@ -1,9 +1,11 @@
-#Agent Context Security Guard : Can not access the details of other guests or rooms. Only the authenticated guest can access their own room and details.
+# Agent Context Security Guard: Can not access the details of other guests or rooms. Only the authenticated guest can access their own room and details.
 
 from dataclasses import dataclass
 
+
 class ContextViolationError(Exception):
     """Raised when a requested room or guest conflicts with authenticated session context."""
+
 
 @dataclass(frozen=True)
 class GuestContext:

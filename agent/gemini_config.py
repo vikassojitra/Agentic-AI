@@ -4,6 +4,8 @@ import os
 from pathlib import Path
 import time
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+
 from dotenv import load_dotenv
 from google import genai
 from google.genai import types
@@ -11,18 +13,62 @@ from google.genai.errors import ServerError
 
 ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
 load_dotenv(dotenv_path=ENV_PATH, override=False)
+
 logger = logging.getLogger(__name__)
-timeout_value = os.getenv("GEMINI_TIMEOUT_SECONDS", "").strip()
-if not timeout_value:
-    raise RuntimeError(f"Set GEMINI_TIMEOUT_SECONDS in {ENV_PATH}.")
-GEMINI_TIMEOUT_SECONDS = float(timeout_value)
+
+
+def _require_env(name: str) -> str:
+    val = os.getenv(name, "").strip()
+    if not val:
+        raise RuntimeError(f"Set {name} in {ENV_PATH}.")
+    return val
+
+
+def _require_positive_int(name: str) -> int:
+    raw = _require_env(name)
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise RuntimeError(
+            f"Invalid {name}='{raw}' in {ENV_PATH}; expected a positive integer."
+        ) from exc
+    if value < 1:
+        raise RuntimeError(
+            f"Invalid {name}={value} in {ENV_PATH}; expected >= 1."
+        )
+    return value
+
+
+def _require_positive_float(name: str) -> float:
+    raw = _require_env(name)
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise RuntimeError(
+            f"Invalid {name}='{raw}' in {ENV_PATH}; expected a positive number."
+        ) from exc
+    if value <= 0:
+        raise RuntimeError(
+            f"Invalid {name}={value} in {ENV_PATH}; expected > 0."
+        )
+    return value
+
+
+GEMINI_TIMEOUT_SECONDS = _require_positive_float("GEMINI_TIMEOUT_SECONDS")
+
+
+def get_app_timezone() -> ZoneInfo:
+    tz_name = _require_env("APP_TIMEZONE")
+    try:
+        return ZoneInfo(tz_name)
+    except ZoneInfoNotFoundError as exc:
+        raise RuntimeError(
+            f"Invalid APP_TIMEZONE='{tz_name}' in {ENV_PATH}; use a valid IANA timezone (e.g. Asia/Kolkata)."
+        ) from exc
 
 
 def get_gemini_model() -> str:
-    model = os.getenv("GEMINI_MODEL", "").strip()
-    if not model:
-        raise RuntimeError(f"Set GEMINI_MODEL in {ENV_PATH}.")
-    return model
+    return _require_env("GEMINI_MODEL")
 
 
 def get_fallback_model() -> str | None:
@@ -30,12 +76,16 @@ def get_fallback_model() -> str | None:
     return val or None
 
 
+def get_max_model_calls() -> int:
+    return _require_positive_int("MAX_MODEL_CALLS")
+
+
+def get_max_tool_calls_per_tool() -> int:
+    return _require_positive_int("MAX_TOOL_CALLS_PER_TOOL")
+
+
 def get_gemini_client() -> genai.Client:
-    api_key = os.getenv("GEMINI_API_KEY", "").strip()
-    if not api_key:
-        raise RuntimeError(
-            f"GEMINI_API_KEY is missing. Add it to {ENV_PATH} before running the concierge."
-        )
+    api_key = _require_env("GEMINI_API_KEY")
     return genai.Client(
         api_key=api_key,
         http_options=types.HttpOptions(timeout=int((GEMINI_TIMEOUT_SECONDS + 2) * 1000)),

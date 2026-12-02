@@ -1,13 +1,25 @@
-from datetime import datetime, time, timedelta
+from datetime import date, datetime, time, timedelta
 import json
 from pathlib import Path
 import re
+import sys
 from typing import Literal
 import uuid
+
 from mcp.server.fastmcp import FastMCP
 
 BASE_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = BASE_DIR / "data"
+
+if str(BASE_DIR) not in sys.path:
+    sys.path.insert(0, str(BASE_DIR))
+
+from agent.gemini_config import get_app_timezone
+
+DEFAULT_TRANSITION_TIMES: dict[str, time] = {
+    "check_in": time(12, 0),
+    "check_out": time(10, 0),
+}
 
 mcp = FastMCP("SunriseHostelMCP")
 
@@ -22,18 +34,56 @@ def _save_json(name: str, payload) -> None:
         json.dump(payload, f, indent=2)
 
 
-def _booking_datetime(value: str) -> datetime:
-    parsed = datetime.fromisoformat(value)
-    if not isinstance(parsed, datetime) or ("T" not in value and " " not in value):
-        raise ValueError(f"Booking date '{value}' must include an explicit time.")
+def _now() -> datetime:
+    return datetime.now(get_app_timezone())
+
+
+def _parse_clock_part(clock_match: re.Match[str], raw_value: str) -> time:
+    if clock_match.group(1):
+        hour = int(clock_match.group(1))
+        minute = int(clock_match.group(2) or 0)
+        meridiem = clock_match.group(3).lower().replace(".", "")
+        if hour < 1 or hour > 12 or minute > 59:
+            raise ValueError(f"Invalid time: {raw_value}")
+        hour = (hour % 12) + (12 if meridiem == "pm" else 0)
+        return time(hour, minute)
+
+    hour = int(clock_match.group(4))
+    minute = int(clock_match.group(5))
+    if hour > 23 or minute > 59:
+        raise ValueError(f"Invalid time: {raw_value}")
+    return time(hour, minute)
+
+
+def _booking_datetime(value: str, default_time: time | None = None) -> datetime:
+    tz = get_app_timezone()
+    cleaned = value.strip()
+    if cleaned.endswith("Z"):
+        cleaned = cleaned[:-1] + "+00:00"
+
+    if "T" not in cleaned and " " not in cleaned:
+        if default_time is None:
+            raise ValueError(f"Booking date '{value}' must include a date.")
+        parsed_date = date.fromisoformat(cleaned)
+        return datetime.combine(parsed_date, default_time, tzinfo=tz)
+
+    parsed = datetime.fromisoformat(cleaned)
     if parsed.tzinfo is None:
-        raise ValueError(f"Booking date '{value}' must include a timezone offset.")
-    return parsed.astimezone()
+        return parsed.replace(tzinfo=tz)
+    return parsed.astimezone(tz)
+
+
+def _format_booking_datetime(dt: datetime) -> str:
+    return dt.astimezone(get_app_timezone()).replace(tzinfo=None).isoformat(timespec="seconds")
 
 
 def _booking_status(guest: dict, now: datetime) -> str:
-    check_in = _booking_datetime(guest["check_in_date"])
-    checkout = _booking_datetime(guest["checkout_date"])
+    check_in = _booking_datetime(
+        str(guest["check_in_date"]), default_time=DEFAULT_TRANSITION_TIMES["check_in"]
+    )
+    checkout = _booking_datetime(
+        str(guest["checkout_date"]), default_time=DEFAULT_TRANSITION_TIMES["check_out"]
+    )
     if now < check_in:
         return "booked"
     if now >= checkout:
@@ -44,13 +94,23 @@ def _booking_status(guest: dict, now: datetime) -> str:
 def _load_guests() -> list[dict]:
     guests = _load_json("guests_booking.json")
     changed = False
-    now = datetime.now().astimezone()
+    now = _now()
     for guest in guests:
-        for field in ("check_in_date", "checkout_date"):
-            normalized = _booking_datetime(str(guest[field])).isoformat(timespec="seconds")
-            if normalized != guest[field]:
-                guest[field] = normalized
-                changed = True
+        check_in_dt = _booking_datetime(
+            str(guest["check_in_date"]), default_time=DEFAULT_TRANSITION_TIMES["check_in"]
+        )
+        checkout_dt = _booking_datetime(
+            str(guest["checkout_date"]), default_time=DEFAULT_TRANSITION_TIMES["check_out"]
+        )
+        norm_in = _format_booking_datetime(check_in_dt)
+        norm_out = _format_booking_datetime(checkout_dt)
+        if norm_in != guest.get("check_in_date"):
+            guest["check_in_date"] = norm_in
+            changed = True
+        if norm_out != guest.get("checkout_date"):
+            guest["checkout_date"] = norm_out
+            changed = True
+
         status = _booking_status(guest, now)
         if guest.get("status") != status:
             guest["status"] = status
@@ -66,51 +126,44 @@ def _load_guests() -> list[dict]:
     return guests
 
 
-def _resolve_scheduled_time(value: str) -> datetime:
-    """Resolve explicit ISO datetime or today/tomorrow with an explicit clock time."""
-    try:
-        parsed = datetime.fromisoformat(value)
-    except ValueError:
-        parsed = None
-    if parsed is not None:
-        if "T" not in value and " " not in value:
-            raise ValueError("Please provide both a date and a time.")
-        if parsed.tzinfo is None:
-            raise ValueError("Please include a timezone offset with the date and time.")
-        return parsed.astimezone()
+def _resolve_scheduled_time(
+    value: str, action: Literal["check_in", "check_out"]
+) -> datetime:
+    """Resolve ISO date/datetime or today/tomorrow/tonight; apply default check-in/out times if omitted."""
+    tz = get_app_timezone()
+    default_clock = DEFAULT_TRANSITION_TIMES[action]
+    cleaned = value.strip()
 
-    text = value.strip().lower()
+    try:
+        return _booking_datetime(cleaned, default_time=default_clock)
+    except ValueError:
+        pass
+
+    text = cleaned.lower()
     day_match = re.search(r"\b(today|tomorrow|tonight)\b", text)
+    iso_date_match = re.search(r"\b(\d{4}-\d{2}-\d{2})\b", text)
     clock_match = re.search(
         r"\b(\d{1,2})(?::(\d{2}))?\s*(a\.?m\.?|p\.?m\.?)\b|\b(\d{1,2}):(\d{2})\b",
         text,
         flags=re.IGNORECASE,
     )
-    if not day_match or not clock_match:
-        raise ValueError("Provide a date and time, including AM/PM or 24-hour HH:MM.")
 
-    if clock_match.group(1):
-        hour = int(clock_match.group(1))
-        minute = int(clock_match.group(2) or 0)
-        meridiem = clock_match.group(3).lower().replace(".", "")
-        if hour < 1 or hour > 12 or minute > 59:
-            raise ValueError(f"Invalid time: {value}")
-        hour = hour % 12 + (12 if meridiem == "pm" else 0)
+    if not day_match and not iso_date_match:
+        raise ValueError("Provide a valid date (YYYY-MM-DD, today, or tomorrow).")
+
+    if iso_date_match:
+        target_date = date.fromisoformat(iso_date_match.group(1))
     else:
-        hour = int(clock_match.group(4))
-        minute = int(clock_match.group(5))
-        if hour > 23 or minute > 59:
-            raise ValueError(f"Invalid time: {value}")
+        now = _now()
+        day_offset = 1 if day_match.group(1) == "tomorrow" else 0
+        target_date = now.date() + timedelta(days=day_offset)
 
-    now = datetime.now().astimezone()
-    day_word = day_match.group(1).lower()
-    day_offset = 1 if day_word == "tomorrow" else 0
-    target_date = now.date() + timedelta(days=day_offset)
-    return datetime.combine(target_date, time(hour, minute), tzinfo=now.tzinfo)
+    resolved_clock = _parse_clock_part(clock_match, value) if clock_match else default_clock
+    return datetime.combine(target_date, resolved_clock, tzinfo=tz)
 
 
 def _is_kitchen_open(hours_cfg: dict) -> tuple[bool, str]:
-    now_str = datetime.now().astimezone().strftime("%H:%M")
+    now_str = _now().strftime("%H:%M")
     for meal, window in hours_cfg.get("meals", {}).items():
         if window["open"] <= now_str <= window["close"]:
             return True, f"Kitchen is OPEN for {meal} ({window['open']}–{window['close']})."
@@ -118,6 +171,7 @@ def _is_kitchen_open(hours_cfg: dict) -> tuple[bool, str]:
         f"{m.title()} ({w['open']}–{w['close']})" for m, w in hours_cfg.get("meals", {}).items()
     )
     return False, f"Kitchen is currently CLOSED. Meal hours: {windows}."
+
 
 # MCP 1: Booking (basic read): get_booking_details
 @mcp.tool()
@@ -139,6 +193,7 @@ def get_booking_details(guest_id: str, room: str) -> str:
             })
     return json.dumps({"found": False, "error": f"Booking not found for room {room}."})
 
+
 # MCP 2: Booking (approval-gated action): request_stay_transition (check-in / checkout)
 @mcp.tool()
 def request_stay_transition(
@@ -153,13 +208,14 @@ def request_stay_transition(
     guests = _load_guests()
     for g in guests:
         if g["id"] == guest_id and g["room"] == room:
+            now = _now()
             record = {
                 "record_id": uuid.uuid4().hex[:12],
                 "action": action,
                 "requested_time": scheduled_time,
                 "request_text": request_text,
                 "decision": approval_decision,
-                "recorded_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+                "recorded_at": now.isoformat(timespec="seconds"),
             }
             g.setdefault("stay_transition_history", []).append(record)
             if approval_decision == "rejected":
@@ -167,14 +223,14 @@ def request_stay_transition(
                 return json.dumps({"ok": True, "room": room, **record})
 
             try:
-                scheduled_at = _resolve_scheduled_time(scheduled_time)
+                scheduled_at = _resolve_scheduled_time(scheduled_time, action)
             except ValueError as exc:
                 record["decision"] = "approved_but_not_completed"
                 record["error"] = str(exc)
                 _save_json("guests_booking.json", guests)
                 return json.dumps({"ok": False, "room": room, **record})
 
-            current_status = _booking_status(g, datetime.now().astimezone())
+            current_status = _booking_status(g, now)
             if action == "check_out" and current_status != "checked-in":
                 record["decision"] = "approved_but_not_completed"
                 record["error"] = f"Cannot check out while booking status is '{current_status}'."
@@ -187,21 +243,35 @@ def request_stay_transition(
                 return json.dumps({"ok": False, "room": room, **record})
 
             date_field = "check_in_date" if action == "check_in" else "checkout_date"
-            proposed_check_in = scheduled_at if action == "check_in" else _booking_datetime(g["check_in_date"])
-            proposed_checkout = scheduled_at if action == "check_out" else _booking_datetime(g["checkout_date"])
+            proposed_check_in = (
+                scheduled_at
+                if action == "check_in"
+                else _booking_datetime(
+                    str(g["check_in_date"]), default_time=DEFAULT_TRANSITION_TIMES["check_in"]
+                )
+            )
+            proposed_checkout = (
+                scheduled_at
+                if action == "check_out"
+                else _booking_datetime(
+                    str(g["checkout_date"]), default_time=DEFAULT_TRANSITION_TIMES["check_out"]
+                )
+            )
             if proposed_check_in >= proposed_checkout:
                 record["decision"] = "approved_but_not_completed"
                 record["error"] = "Check-in must be earlier than checkout."
                 _save_json("guests_booking.json", guests)
                 return json.dumps({"ok": False, "room": room, **record})
 
-            record["scheduled_at"] = scheduled_at.isoformat(timespec="seconds")
-            g[date_field] = record["scheduled_at"]
-            g["status"] = _booking_status(g, datetime.now().astimezone())
+            formatted_dt = _format_booking_datetime(scheduled_at)
+            record["scheduled_at"] = formatted_dt
+            g[date_field] = formatted_dt
+            g["status"] = _booking_status(g, now)
             record["new_status"] = g["status"]
             _save_json("guests_booking.json", guests)
             return json.dumps({"ok": True, "room": room, **record})
     return json.dumps({"ok": False, "error": f"Booking not found for room {room}."})
+
 
 # MCP 3: Kitchen (basic read): get_kitchen_status_and_menu
 @mcp.tool()
@@ -217,7 +287,7 @@ def get_kitchen_status_and_menu() -> str:
         "menu": menu,
     })
 
-
+# MCP 4: Get order history (basic read): get_room_order_history
 @mcp.tool()
 def get_room_order_history(guest_id: str, room: str) -> str:
     """Return this authenticated room's order attempts and approval decisions."""
@@ -232,7 +302,7 @@ def get_room_order_history(guest_id: str, room: str) -> str:
     return json.dumps({"found": False, "error": f"Booking not found for room {room}."})
 
 
-# MCP 4: Kitchen (approval-gated action): place_room_order
+# MCP 5: Kitchen (approval-gated action): place_room_order
 @mcp.tool()
 def place_room_order(
     guest_id: str,
@@ -249,6 +319,7 @@ def place_room_order(
     if guest is None:
         return json.dumps({"ok": False, "error": f"Booking not found for room {room}."})
 
+    now = _now()
     record = {
         "record_id": uuid.uuid4().hex[:12],
         "request_text": request_text,
@@ -260,12 +331,11 @@ def place_room_order(
         ),
         "currency": (
             quoted_items[0].get("currency")
-            if quoted_items
-            and len({item.get("currency") for item in quoted_items}) == 1
+            if quoted_items and len({item.get("currency") for item in quoted_items}) == 1
             else None
         ),
         "decision": approval_decision,
-        "recorded_at": datetime.now().astimezone().isoformat(timespec="seconds"),
+        "recorded_at": now.isoformat(timespec="seconds"),
     }
     if not item_names or len(item_names) != len(quantities) or any(
         not isinstance(quantity, int) or isinstance(quantity, bool) or quantity < 1

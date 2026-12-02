@@ -1,13 +1,18 @@
 import asyncio
+from datetime import datetime
 import json
 import logging
 import os
-from datetime import datetime
 from pathlib import Path
 import time
 
 from agent.context import GuestContext
-from agent.gemini_config import get_gemini_model
+from agent.gemini_config import (
+    get_app_timezone,
+    get_gemini_model,
+    get_max_model_calls,
+    get_max_tool_calls_per_tool,
+)
 from agent.orchestrator import HostelOrchestrator
 from agent.specialists import build_specialists
 
@@ -16,12 +21,7 @@ async def main() -> None:
     logging_value = os.getenv("APP_LOGGING_ENABLED", "").strip().lower()
     if logging_value not in {"1", "0", "true", "false", "yes", "no", "on", "off"}:
         raise RuntimeError("Set APP_LOGGING_ENABLED to true or false in .env.")
-    logging_enabled = logging_value in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
+    logging_enabled = logging_value in {"1", "true", "yes", "on"}
     if logging_enabled:
         logging.disable(logging.NOTSET)
         logging.basicConfig(
@@ -30,11 +30,15 @@ async def main() -> None:
         )
     else:
         logging.disable(logging.CRITICAL)
+
+    tz = get_app_timezone()
     ctx = GuestContext(guest_id="G-101", room="305")
     model_name = get_gemini_model()
     orchestrator = HostelOrchestrator(
         specialists=build_specialists(model=model_name),
         model=model_name,
+        max_model_calls=get_max_model_calls(),
+        max_tool_calls_per_tool=get_max_tool_calls_per_tool(),
     )
     log_path = Path("demo_session_log.jsonl")
 
@@ -43,8 +47,12 @@ async def main() -> None:
     await orchestrator.warmup()
 
     print("=== Sunrise Hostel Concierge — Interactive Demo (Gemini) ===")
-    print(f"Model: {model_name} | Guest={ctx.guest_id}, Room={ctx.room}")
-    print("Commands: '/quit' to exit.\n")
+    print(
+        f"Model: {model_name} | Timezone={tz.key} | Guest={ctx.guest_id}, Room={ctx.room}"
+    )
+    print(
+        "Commands: '/limit <model_calls> <tool_calls>' to test loop caps, '/quit' to exit.\n"
+    )
 
     try:
         while True:
@@ -58,19 +66,39 @@ async def main() -> None:
                 continue
             if user_msg.lower() == "/quit":
                 break
-
+            if user_msg.lower().startswith("/limit"):
+                parts = user_msg.split()
+                if (
+                    len(parts) == 3
+                    and parts[1].isdigit()
+                    and parts[2].isdigit()
+                    and int(parts[1]) >= 1
+                    and int(parts[2]) >= 1
+                ):
+                    orchestrator.max_model_calls = int(parts[1])
+                    orchestrator.max_tool_calls_per_tool = int(parts[2])
+                    print(
+                        f"[System] Updated limits -> max_model_calls={orchestrator.max_model_calls}, "
+                        f"max_tool_calls_per_tool={orchestrator.max_tool_calls_per_tool}\n"
+                    )
+                else:
+                    print("[System] Usage: /limit <max_model_calls> <max_tool_calls> (both >= 1)\n")
+                continue
 
             if logging_enabled:
                 print("[System] Processing request...", flush=True)
             started_at = time.perf_counter()
             result = await orchestrator.handle_turn(user_msg, ctx)
             if logging_enabled:
-                print(f"[System] Request finished in {time.perf_counter() - started_at:.1f}s")
+                print(
+                    f"[System] Request finished in {time.perf_counter() - started_at:.1f}s"
+                )
             print(f"\nConcierge [{result['status']}]: {result['reply']}\n")
 
             entry = {
-                "timestamp": datetime.now().isoformat(),
+                "timestamp": datetime.now(tz).isoformat(),
                 "model": model_name,
+                "timezone": tz.key,
                 "guest_id": ctx.guest_id,
                 "room": ctx.room,
                 "input": user_msg,

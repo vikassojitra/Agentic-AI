@@ -9,6 +9,7 @@ APPROVAL_REQUIRED_TOOLS: set[str] = {
     "place_room_order",
 }
 
+
 @dataclass
 class PendingApproval(Exception):
     approval_id: str
