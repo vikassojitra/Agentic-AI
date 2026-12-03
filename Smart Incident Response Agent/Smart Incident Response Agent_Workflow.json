@@ -1,0 +1,619 @@
+{
+  "name": "Smart Incident Response Agent",
+  "nodes": [
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        272,
+        0
+      ],
+      "id": "de9f9cbe-ec64-4d3f-a723-10e19d3259ed",
+      "name": "Input Collection"
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\n\nfunction redact(text) {\n  if (!text) return \"\";\n  let cleaned = String(text);\n  // Mask Emails\n  cleaned = cleaned.replace(/[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\\.[a-zA-Z]{2,}/g, \"[REDACTED_EMAIL]\");\n  // Mask Long Numbers / Tokens / Cards (12+ digits or alphanumeric strings 16+ chars without spaces)\n  cleaned = cleaned.replace(/\\b\\d{12,19}\\b/g, \"[REDACTED_NUMBER]\");\n  cleaned = cleaned.replace(/\\b[A-Za-z0-9_-]{20,}\\b/g, \"[REDACTED_TOKEN]\");\n    // Mask Phone Numbers (various formats)\n  cleaned = cleaned.replace(/(\\+?\\d{1,3}[-.\\s]?)?\\(?\\d{3}\\)?[-.\\s]?\\d{3}[-.\\s]?\\d{4}/g, \"[REDACTED_PHONE]\");\n  return cleaned;\n}\n\nreturn [{\n  json: {\n    ...item,\n    error_summary: redact(item.error_summary),\n    specific_error: redact(item.specific_error),\n    retry_count: 0,\n    validation_feedback: \"\"\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        0
+      ],
+      "id": "d32f2ac8-4293-46e2-9146-36b1b5db8e73",
+      "name": "Redact Sensitive Text (Guardrail)"
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = $input.first().json;\nconst users = Number(data.users_affected) || 0;\nconst mins = Number(data.minutes_since_start) || 0;\n\nlet severity_hint = \"low\";\nif (users >= 50) severity_hint = \"high\";\nelse if (users >= 20) severity_hint = \"medium\";\n\nlet urgency = \"new\";\nif (mins > 60) urgency = \"prolonged\";\nelse if (mins >= 15) urgency = \"ongoing\";\n\nreturn [{\n  json: {\n    ...data,\n    severity_hint,\n    urgency\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        688,
+        0
+      ],
+      "id": "0f9d0063-1d86-4315-bb10-de11f2c4b70a",
+      "name": "Context Enrichment"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Incident Report:\n- Summary: {{ $('Context Enrichment').first().json.error_summary }}\n- Specific Error: {{ $('Context Enrichment').first().json.specific_error || \"None provided\" }}\n- Users Affected: {{ $('Context Enrichment').first().json.users_affected }}\n- Minutes Since Start: {{ $('Context Enrichment').first().json.minutes_since_start }}\n- Derived Severity: {{ $('Context Enrichment').first().json.severity_hint }}\n- Derived Urgency: {{ $('Context Enrichment').first().json.urgency }}\n\n{{ $json.validation_feedback ? \"PREVIOUS ATTEMPT FAILED VALIDATION. FIX THIS ISSUE: \" + $json.validation_feedback : \"\" }}",
+        "options": {
+          "systemMessage": "You are a You are ShopNow's Incident Routing Agent helping non-technical front-desk support staff.\nYour job is to determine which engineering team owns an incident and what immediate first action the front desk should take.\n\nRULES:\n1. Always check `lookup_team_directory` to get exact team names, on-call contacts, and escalation channels.\n2. Only call `lookup_incident_history` if the reported symptoms might match a past outage. If symptoms clearly do not match any past incident, do NOT invent one—set matched_incident_id to \"None\".\n3. If severity_hint is \"high\", NEVER recommend passive actions like \"monitor\" or \"wait\". Recommend immediate escalation to the on-call channel.\n4. Output ONLY valid JSON matching this exact schema (no markdown blocks):\n{\n  \"primary_team\": \"Exact team name from Team Directory\",\n  \"on_call_contact\": \"Email from directory\",\n  \"escalation_channel\": \"Channel from directory\",\n  \"matched_incident_id\": \"Exact ID like INC-101 or None\",\n  \"past_incident_note\": \"Brief note citing the ID and resolving team, or 'No matching past incident found.'\",\n  \"first_action\": \"Clear, concrete first step for the front desk\",\n  \"customer_holding_message\": \"Short reply front desk can send to customers, matching the urgency\"\n}helpful assistant",
+          "maxIterations": 5
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        960,
+        0
+      ],
+      "id": "0a68dfa4-52f1-4f1d-860d-4910de0e9982",
+      "name": "Incident Routing Agent"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {
+          "temperature": 0.1
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        1008,
+        256
+      ],
+      "id": "d12b0a1d-08cb-49c4-a8f1-9bf3c655a348",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "JadoVHHJg6Qwwcpb",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Reads the Team Directory tab to look up which engineering team owns a problem, typical symptoms, on-call contact, and escalation channel.",
+        "documentId": {
+          "__rl": true,
+          "value": "1p_8xJjtccuMyi5Gg-jlBaFK7Gngl5SISkWcIMbvJpfE",
+          "mode": "list",
+          "cachedResultName": "ShopNow Support Data",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1p_8xJjtccuMyi5Gg-jlBaFK7Gngl5SISkWcIMbvJpfE/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Team Directory",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1p_8xJjtccuMyi5Gg-jlBaFK7Gngl5SISkWcIMbvJpfE/edit#gid=0"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.7,
+      "position": [
+        1392,
+        256
+      ],
+      "id": "aaf5995d-5edb-4151-b06e-54029064c219",
+      "name": "lookup_team_directory",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "3wgWBrTIm5Yjp5t4",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "descriptionType": "manual",
+        "toolDescription": "Reads the Incident History tab to check whether current symptoms match a past resolved incident and which team resolved it. Call this when symptoms may have happened before.",
+        "documentId": {
+          "__rl": true,
+          "value": "1p_8xJjtccuMyi5Gg-jlBaFK7Gngl5SISkWcIMbvJpfE",
+          "mode": "list",
+          "cachedResultName": "ShopNow Support Data",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1p_8xJjtccuMyi5Gg-jlBaFK7Gngl5SISkWcIMbvJpfE/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 433180656,
+          "mode": "list",
+          "cachedResultName": "Incident History",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1p_8xJjtccuMyi5Gg-jlBaFK7Gngl5SISkWcIMbvJpfE/edit#gid=433180656"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheetsTool",
+      "typeVersion": 4.7,
+      "position": [
+        1200,
+        256
+      ],
+      "id": "62787d63-d340-4063-a607-8605b5870b7c",
+      "name": "lookup_incident_history",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "3wgWBrTIm5Yjp5t4",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const context = $('Context Enrichment').first().json;\nconst validTeams = $('Get Teams').all().map(i => i.json.team);\nconst validIncidents = $('Get Incidents').all().map(i => i.json.incident_id);\n\nlet currentRetryCount = 0;\ntry {\n  const retryItems = $('Bounded Retry - Prepare Retry').all();\n  if (retryItems.length > 0 && retryItems[retryItems.length - 1].json.retry_count !== undefined) {\n    currentRetryCount = Number(retryItems[retryItems.length - 1].json.retry_count);\n  }\n} catch (e) {\n  currentRetryCount = Number(context.retry_count) || 0;\n}\n\nlet rawOutput = $input.first().json.output || \"\";\nrawOutput = rawOutput.replace(/```json|```/g, \"\").trim();\n\nlet parsed;\nlet errors = [];\n\ntry {\n  parsed = JSON.parse(rawOutput);\n\n  // TEMP TEST ONLY — remove after verifying the retry loop\n  if (parsed) {\n    parsed.primary_team = \"Billing Team\";\n    parsed.first_action = \"Just monitor the dashboard and wait for more reports.\";\n  }\n} catch (e) {\n  errors.push(\"Output was not valid JSON.\");\n}\n\nif (parsed) {\n  // Check 1: Exact team name\n  if (!validTeams.includes(parsed.primary_team)) {\n    errors.push(`Invalid team '${parsed.primary_team}'. Must be exact match from: ${validTeams.join(\", \")}`);\n  }\n\n  // Check 2: Severity not downplayed\n  const passiveWords = [\"monitor\", \"wait\", \"watch\", \"observe\", \"do nothing\"];\n  if (context.severity_hint === \"high\" && passiveWords.some(w => (parsed.first_action || \"\").toLowerCase().includes(w))) {\n    errors.push(\"Severity is HIGH. You cannot recommend passive monitoring; require immediate escalation.\");\n  }\n\n  // Check 3: Valid Incident ID or \"None\"\n  if (parsed.matched_incident_id !== \"None\" && !validIncidents.includes(parsed.matched_incident_id)) {\n    errors.push(`Hallucinated incident ID '${parsed.matched_incident_id}'. Must be 'None' or one of: ${validIncidents.join(\", \")}`);\n  }\n}\n\nreturn [{\n  json: {\n    ...context,\n    retry_count: currentRetryCount,\n    validation_feedback: errors.join(\"; \"),\n    agent_decision: parsed || {},\n    validation_errors: errors,\n    is_valid: errors.length === 0\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1312,
+        0
+      ],
+      "id": "acfdd2e6-2cae-4e99-95ac-a6c2f353e474",
+      "name": "Output Checks"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "55e56399-b5da-49c5-9875-3439a2530c7d",
+              "leftValue": "={{ $json.retry_count }}",
+              "rightValue": 2,
+              "operator": {
+                "type": "number",
+                "operation": "lt"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1808,
+        256
+      ],
+      "id": "3ee9e302-fb17-49f4-af9f-5d5ffab786d7",
+      "name": "Bounded Retry - Check Retry Limit"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 4
+          },
+          "conditions": [
+            {
+              "id": "1feb10e9-1304-4999-ace3-4ed5f34da020",
+              "leftValue": "={{ $json.is_valid }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.4,
+      "position": [
+        1520,
+        0
+      ],
+      "id": "42e15b1a-1615-4c98-bc4d-4f3c4a234968",
+      "name": "Bounded Retry - Check Valid"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "fb5138dd-4ce4-4596-9e10-f1830ac2e5be",
+              "name": "retry_count",
+              "value": "={{ $json.retry_count + 1 }}",
+              "type": "number"
+            },
+            {
+              "id": "8b0f620b-4351-44b7-88fc-0e9936535fc7",
+              "name": "validation_feedback",
+              "value": "={{ $json.validation_errors.join(\"; \") }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        2096,
+        368
+      ],
+      "id": "d1c60107-3b5c-487b-acba-10279aa842b9",
+      "name": "Bounded Retry - Prepare Retry"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "41381a2f-7313-4cbc-9f17-4e504906fe18",
+              "name": "front_desk_summary",
+              "value": "=Manual Routing Required: The automated agent could not produce a verified routing decision after 2 retries ({{ $json.validation_errors.join(\"; \") }}). Please escalate directly to the Incident Commander.",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        2096,
+        176
+      ],
+      "id": "ffd2fed2-203c-40da-918f-cbb35908be1a",
+      "name": "Manual Routing Fallback"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Review this incident routing decision for a front-desk support agent.\nSeverity: {{ $json.severity_hint }} | Urgency: {{ $json.urgency }}\nRecommended First Action: {{ $json.agent_decision.first_action }}\nCustomer Message: {{ $json.agent_decision.customer_holding_message }}\n\nVerify:\n1. Does the first action match the severity?\n2. Does the tone of the customer message match the urgency?\n\nReply in one short line starting with \"APPROVED:\" or \"WARNING:\" with a brief note.",
+        "batching": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1856,
+        -192
+      ],
+      "id": "f44c4480-7812-4123-a9b7-a84869684976",
+      "name": "Decision Validation"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {}
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        1968,
+        -32
+      ],
+      "id": "b18d3a41-34ae-4a20-91ac-cf9f57ff9b5d",
+      "name": "Google Gemini Chat Model1",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "JadoVHHJg6Qwwcpb",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "82927e96-1754-4768-bfa0-4e4771f8b586",
+              "name": "front_desk_summary",
+              "value": "={{ (`🚨 INCIDENT ROUTING & ACTION PLAN\n\n• Assigned Team: ${$('Output Checks').first().json.agent_decision.primary_team}\n• Escalation Channel: ${$('Output Checks').first().json.agent_decision.escalation_channel} (${$('Output Checks').first().json.agent_decision.on_call_contact})\n• Severity / Urgency: ${$('Output Checks').first().json.severity_hint.toUpperCase()} / ${$('Output Checks').first().json.urgency.toUpperCase()}\n\n📋 What to Do First:\n${$('Output Checks').first().json.agent_decision.first_action}\n\n🕰️ Past Incident Check:\n${$('Output Checks').first().json.agent_decision.past_incident_note}\n\n💬 Suggested Customer Reply:\n\"${$('Output Checks').first().json.agent_decision.customer_holding_message}\"\n\n✅ Quality Check: ${$('Decision Validation').first().json.text}`).replace(/\\\\n/g, '\\n') }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        2176,
+        -192
+      ],
+      "id": "6ae87948-89f0-4825-a02e-ea82b4c4f4bf",
+      "name": "Final Output"
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1p_8xJjtccuMyi5Gg-jlBaFK7Gngl5SISkWcIMbvJpfE",
+          "mode": "list",
+          "cachedResultName": "ShopNow Support Data",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1p_8xJjtccuMyi5Gg-jlBaFK7Gngl5SISkWcIMbvJpfE/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "gid=0",
+          "mode": "list",
+          "cachedResultName": "Team Directory",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1p_8xJjtccuMyi5Gg-jlBaFK7Gngl5SISkWcIMbvJpfE/edit#gid=0"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        912,
+        -176
+      ],
+      "id": "2ace2930-f4a4-4dd9-b1c8-4dafdf73e0bb",
+      "name": "Get Teams",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "3wgWBrTIm5Yjp5t4",
+          "name": "Google Sheets account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "documentId": {
+          "__rl": true,
+          "value": "1p_8xJjtccuMyi5Gg-jlBaFK7Gngl5SISkWcIMbvJpfE",
+          "mode": "list",
+          "cachedResultName": "ShopNow Support Data",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1p_8xJjtccuMyi5Gg-jlBaFK7Gngl5SISkWcIMbvJpfE/edit?usp=drivesdk"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": 433180656,
+          "mode": "list",
+          "cachedResultName": "Incident History",
+          "cachedResultUrl": "https://docs.google.com/spreadsheets/d/1p_8xJjtccuMyi5Gg-jlBaFK7Gngl5SISkWcIMbvJpfE/edit#gid=433180656"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.7,
+      "position": [
+        1120,
+        -176
+      ],
+      "id": "ae6b77c6-5a97-4ac1-a7ee-9a6e54fe8331",
+      "name": "Get Incidents",
+      "credentials": {
+        "googleSheetsOAuth2Api": {
+          "id": "3wgWBrTIm5Yjp5t4",
+          "name": "Google Sheets account"
+        }
+      }
+    }
+  ],
+  "pinData": {
+    "Input Collection": [
+      {
+        "json": {
+          "error_summary": "Several shoppers reported being charged twice for a single order after checkout timed out. Contact alice.w@shop.org or +1-555-987-6543.",
+          "specific_error": "Payment gateway timeout",
+          "users_affected": 35,
+          "minutes_since_start": 75
+        }
+      }
+    ]
+  },
+  "connections": {
+    "Input Collection": {
+      "main": [
+        [
+          {
+            "node": "Redact Sensitive Text (Guardrail)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Redact Sensitive Text (Guardrail)": {
+      "main": [
+        [
+          {
+            "node": "Context Enrichment",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Context Enrichment": {
+      "main": [
+        [
+          {
+            "node": "Incident Routing Agent",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Get Teams",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Incident Routing Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "lookup_team_directory": {
+      "ai_tool": [
+        [
+          {
+            "node": "Incident Routing Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "lookup_incident_history": {
+      "ai_tool": [
+        [
+          {
+            "node": "Incident Routing Agent",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Incident Routing Agent": {
+      "main": [
+        [
+          {
+            "node": "Output Checks",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Output Checks": {
+      "main": [
+        [
+          {
+            "node": "Bounded Retry - Check Valid",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bounded Retry - Check Valid": {
+      "main": [
+        [
+          {
+            "node": "Decision Validation",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Bounded Retry - Check Retry Limit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bounded Retry - Check Retry Limit": {
+      "main": [
+        [
+          {
+            "node": "Bounded Retry - Prepare Retry",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Manual Routing Fallback",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Bounded Retry - Prepare Retry": {
+      "main": [
+        [
+          {
+            "node": "Incident Routing Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Decision Validation",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Decision Validation": {
+      "main": [
+        [
+          {
+            "node": "Final Output",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Teams": {
+      "main": [
+        [
+          {
+            "node": "Get Incidents",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Incidents": {
+      "main": [
+        []
+      ]
+    },
+    "Final Output": {
+      "main": [
+        []
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "481dfb85-b1e3-4e4a-a1ad-076422dd97a7",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "706b22bc91fa3c26457e3230d3f893e5bc0346d20cf951f3b36956ae8e2ce0f9"
+  },
+  "nodeGroups": [],
+  "id": "EhvLtGsBG3Ic450g",
+  "tags": []
+}

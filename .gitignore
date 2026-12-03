@@ -2,6 +2,5 @@
 # This .gitignore file was automatically created by Microsoft(R) Visual Studio.
 ################################################################################
 
+/Smart Incident Response Agent/secret.txt
 /.vs
-/agent/__pycache__
-/demo_session_log.jsonl
