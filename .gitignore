@@ -4,3 +4,7 @@
 
 /Smart Incident Response Agent/secret.txt
 /.vs
+/agent/__pycache__
+/demo_session_log.jsonl
+/Smart Incident Response Agent/Demo - Smart Incident Response Agent.mp4
+/Sunrise Hostel Concierge/agent/__pycache__
